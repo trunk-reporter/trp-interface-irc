@@ -1255,11 +1255,14 @@ const STATUS_CHANNEL = '*status';
 // Starred meta-channel: aggregates all favorited talkgroup activity
 const STARRED_CHANNEL = '\u2605 Starred';
 
-// The connection to the recorder serving this page (client.js reconnects by itself). The frequent
-// monitorEvent kinds (affiliations among them) come only to a connection that subscribes to the
-// topic `activity`; client.js sends it again after every reconnect.
+// The connection to the recorder serving this page (client.js reconnects by itself). A radio's
+// doings come only to a connection that subscribes for them; client.js subscribes again after
+// every reconnect. Recorder 0.7.0 moved them: an affiliation is a `unitEvent` on the topic
+// `unit`, where 0.6 sent it as a `monitorEvent` of kind `unitAffiliated` on `activity`. Both
+// topics are asked for so this page works on either; a topic the recorder doesn't know is
+// accepted and simply sends nothing, and handleAffiliation dedups if ever both arrive.
 const rec = new TrunkClient();
-rec.subscribe(['activity']);
+rec.subscribe(['unit', 'activity']);
 let bootstrapped = false;
 
 // Renames of channels and nicks made here. Listen access can't change the recorder's talkgroup
@@ -3972,7 +3975,8 @@ function enqueueRecorded(call, chanName, msgs) {
   scannerEnqueue(call.path, msgs[0].nick, chanName, call.emergency);
 }
 
-/** A radio affiliated with a talkgroup (monitorEvent unitAffiliated, topic activity): it parts its
+/** A radio affiliated with a talkgroup (0.7.0+ unitEvent `affiliation` on topic `unit`; 0.6
+ * monitorEvent `unitAffiliated` on `activity`), named as this function takes it: it parts its
  *  old channel and joins the new one. */
 function handleAffiliation(evt) {
   const systemId = evt.system;
@@ -5063,6 +5067,21 @@ rec.on('state', (m) => {
 rec.on('status', syncCalls);
 rec.on('concluded', (m) => handleConcluded(m.entry));
 rec.on('monitorEvent', (m) => { if (bootstrapped && m.kind === 'unitAffiliated') handleAffiliation(m); });
+// Recorder 0.7.0+: the same affiliation as a `unitEvent` on the topic `unit`. Its fields are the
+// `unit` plugin event's, so they are renamed to what handleAffiliation takes. Mind `short_name`:
+// the event's own `system` is the system's number this run (0 for the first), not a name, and
+// every channel and nick here is keyed by short name. The radio's talker alias is `tag`.
+rec.on('unitEvent', (m) => {
+  const e = m && m.event;
+  if (!bootstrapped || !e || e.kind !== 'affiliation') return;
+  handleAffiliation({
+    system: e.short_name,
+    unit: e.unit,
+    talkgroup: e.talkgroup,
+    alias: e.tag || e.text || '',
+    alphaTag: e.alpha_tag,
+  });
+});
 rec.on('callsResult', answerQuery);
 rec.on('radioResult', answerQuery);
 rec.on('stats', showDecodeRate);
