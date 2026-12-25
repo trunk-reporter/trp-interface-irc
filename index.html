@@ -4884,14 +4884,36 @@ function liveWantedChanged() {
 }
 
 /**
+ * The recorder's id for a system, from its short name. v0.8.3 asks for live audio by id, and
+ * gives `status.systemIds[i]` beside `status.systemNames[i]` - both indexed by the number a
+ * call carries, and both holding only the systems on the air. Null on a recorder before
+ * v0.8.3 (no systemIds) and for a system that isn't running, so neither is ever sent as a
+ * filter. Deliberately NOT client.js's systemId(): that export is new in v0.8.3, and a named
+ * import of it would fail the whole module on an older recorder - a blank page.
+ */
+function listenSystemId(shortName) {
+  const st = rec.status || {};
+  const names = st.systemNames, ids = st.systemIds;
+  if (!Array.isArray(names) || !Array.isArray(ids)) return null;
+  const i = names.indexOf(shortName);
+  return i < 0 ? null : (ids[i] ?? null);
+}
+
+/**
  * What to ask the recorder for: one talkgroup wanted, just its audio (the recorder filters by
  * system and talkgroup); more than one, everything, and the chunks not wanted are dropped.
+ * Before v0.8.3 the filter's `system` was the short name; it is now the system's id, and a
+ * short name matches nothing - the talkgroup plays silent. With no id to give we ask for
+ * everything instead: rec.on('audio') drops what isn't wanted whatever we send, so that costs
+ * bandwidth, never a missed call.
  */
 function listenFilter() {
   if (wantedKeys.size !== 1) return {};
   const key = wantedKeys.values().next().value;
   const i = key.lastIndexOf(':');
-  return { system: key.slice(0, i), talkgroup: Number(key.slice(i + 1)) };
+  const sysId = listenSystemId(key.slice(0, i));
+  if (sysId == null) return {};
+  return { system: sysId, talkgroup: Number(key.slice(i + 1)) };
 }
 
 function dropPlayer(callId) {
